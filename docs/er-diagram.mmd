@@ -1,0 +1,48 @@
+erDiagram
+    FLIGHTS {
+        uuid id PK
+        varchar flight_number
+        varchar airline_code
+        varchar airline_name
+        varchar origin_airport_code
+        varchar destination_airport_code
+        date departure_date
+        timestamptz departure_time
+        timestamptz arrival_time
+        integer total_seats
+        integer available_seats
+        bigint price_amount
+        varchar price_currency
+        varchar status
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    SEAT_RESERVATIONS {
+        uuid id PK
+        uuid flight_id FK
+        varchar booking_id UK
+        integer seat_count
+        varchar status
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz released_at
+    }
+
+    BOOKINGS {
+        uuid id PK
+        varchar user_id
+        uuid flight_id
+        varchar passenger_name
+        varchar passenger_email
+        integer seat_count
+        bigint total_price
+        varchar currency
+        varchar status
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    FLIGHTS ||--o{ SEAT_RESERVATIONS : has
+
+    BOOKINGS }o..|| FLIGHTS : references_external

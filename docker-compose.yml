@@ -1,0 +1,140 @@
+services:
+  booking-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: booking
+      POSTGRES_USER: booking
+      POSTGRES_PASSWORD: booking
+    ports:
+      - "5433:5432"
+    volumes:
+      - booking-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U booking -d booking"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  flight-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: flight
+      POSTGRES_USER: flight
+      POSTGRES_PASSWORD: flight
+    ports:
+      - "5434:5432"
+    volumes:
+      - flight-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flight -d flight"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis-master:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "redispass"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "redispass", "PING"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis-replica:
+    image: redis:7.4-alpine
+    depends_on:
+      redis-master:
+        condition: service_healthy
+    command:
+      [
+        "sh",
+        "-c",
+        "redis-server --save '' --appendonly no --replicaof redis-master 6379 --masterauth redispass --requirepass redispass"
+      ]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "redispass", "PING"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis-sentinel:
+    image: redis:7.4-alpine
+    depends_on:
+      redis-master:
+        condition: service_healthy
+      redis-replica:
+        condition: service_healthy
+    command:
+      [
+        "sh",
+        "-c",
+        "cat <<'EOF' >/tmp/sentinel.conf\nport 26379\nbind 0.0.0.0\nsentinel resolve-hostnames yes\nsentinel monitor flightmaster redis-master 6379 1\nsentinel auth-pass flightmaster redispass\nsentinel down-after-milliseconds flightmaster 5000\nsentinel failover-timeout flightmaster 10000\nsentinel parallel-syncs flightmaster 1\nEOF\nredis-server /tmp/sentinel.conf --sentinel"
+      ]
+    ports:
+      - "26379:26379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "26379", "PING"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  flight-service:
+    build:
+      context: .
+      dockerfile: services/flight/Dockerfile
+    environment:
+      FLIGHT_DB_HOST: flight-db
+      FLIGHT_DB_PORT: 5432
+      FLIGHT_DB_NAME: flight
+      FLIGHT_DB_USER: flight
+      FLIGHT_DB_PASSWORD: flight
+      FLIGHT_GRPC_HOST: 0.0.0.0
+      FLIGHT_GRPC_PORT: 50051
+      FLIGHT_SERVICE_API_KEY: internal-flight-key
+      REDIS_SENTINEL_HOSTS: redis-sentinel:26379
+      REDIS_SENTINEL_MASTER: flightmaster
+      REDIS_PASSWORD: redispass
+      CACHE_TTL_SECONDS: 300
+      LOG_LEVEL: INFO
+    depends_on:
+      flight-db:
+        condition: service_healthy
+      redis-sentinel:
+        condition: service_healthy
+    ports:
+      - "50051:50051"
+
+  booking-service:
+    build:
+      context: .
+      dockerfile: services/booking/Dockerfile
+    environment:
+      BOOKING_DB_HOST: booking-db
+      BOOKING_DB_PORT: 5432
+      BOOKING_DB_NAME: booking
+      BOOKING_DB_USER: booking
+      BOOKING_DB_PASSWORD: booking
+      BOOKING_HTTP_HOST: 0.0.0.0
+      BOOKING_HTTP_PORT: 8000
+      FLIGHT_GRPC_TARGET: flight-service:50051
+      FLIGHT_SERVICE_API_KEY: internal-flight-key
+      FLIGHT_RPC_TIMEOUT_SECONDS: 2.0
+      FLIGHT_RPC_MAX_ATTEMPTS: 3
+      FLIGHT_RPC_BACKOFF_BASE_MS: 100
+      CIRCUIT_BREAKER_FAILURE_THRESHOLD: 5
+      CIRCUIT_BREAKER_RESET_TIMEOUT_SECONDS: 15
+      CIRCUIT_BREAKER_WINDOW_SECONDS: 60
+      LOG_LEVEL: INFO
+    depends_on:
+      booking-db:
+        condition: service_healthy
+      flight-service:
+        condition: service_started
+    ports:
+      - "8000:8000"
+
+volumes:
+  booking-db-data:
+  flight-db-data:
